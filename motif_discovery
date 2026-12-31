@@ -1,0 +1,77 @@
+library(Biostrings)
+download.file("https://raw.githubusercontent.com/cinquin/MEME/master/tests/common/crp0.fasta", "crp0.fasta")
+dna <- readDNAStringSet("crp0.fasta")
+S <- as.matrix(dna)
+dim(S) # 18 105
+
+#simulated data with known motif position - unknown to sampler.
+
+set.seed(1)
+bases <- c("A", "C", "G", "T")
+
+# 18 rows of 105 random letters
+S_sim <- matrix(sample(bases, 18 * 105, replace = TRUE), nrow = 18, ncol = 105)
+rownames(S_sim) <- 1:18
+
+# make up a motif and choose where to hide it
+motif <- sample(bases, 22, replace = TRUE)
+motif_position <- sample(1:84, 18, replace = TRUE)
+
+# hide it in each row, with 4 letters redrawn
+for (i in 1:18) {
+  site <- motif
+  change <- sample(1:22, 4)
+  site[change] <- sample(bases, 4, replace = TRUE)
+  S_sim[i, motif_position[i]:(motif_position[i] + 21)] <- site
+}
+
+# 1. sampling a random sequence of 22 bases long from each unique sequence in the data.
+pos <- c()
+sites <- matrix("", nrow = 18, ncol = 22)
+rownames(sites) <- rownames(S_sim)
+
+for (i in unique(rownames(S_sim))) {
+  pos[i] <- sample(1:84, size = 1)            
+  sites[i, ] <- S_sim[i, pos[i]:(pos[i] + 21)]    
+}
+
+# 2. Building a position-weight matrix of these random samples.
+bases <- c("A", "C", "G", "T")
+
+pcm <- matrix(0, nrow = 4, ncol = 22)
+rownames(pcm) <- bases
+for (b in bases) {
+  pcm[b, ] <- colSums(sites == b)      # count each letter in each column
+}
+print(pcm)
+
+ppm <- (pcm + 0.1) / (18 + 0.4)  # counts to probabilities
+print(ppm)
+
+pwm <- log2(ppm / 0.25)                # compare with chance
+print(pwm)
+
+# 3. Selecting a sequence at random
+random_sequence <- sample(rownames(S_sim), size = 1)
+dna_string <- DNAString(paste(S_sim[random_sequence, ], collapse = ""))
+
+sliding_window <- letterFrequencyInSlidingView(dna_string, view.width = 22, letters = bases)
+
+# 7. Repeat steps 4 to 6 many times
+for (round in 1:10000) {
+
+  # 4. Score all 84 windows in the chosen sequence
+  dna_string <- DNAString(paste(S_sim[random_sequence, ], collapse = ""))
+  scores <- PWMscoreStartingAt(pwm, dna_string, 1:84)
+
+  # 5. Sample a new site, favouring high scores
+  pos[random_sequence] <- sample(1:84, size = 1, prob = 2^scores)
+  sites[random_sequence, ] <- S_sim[random_sequence, pos[random_sequence]:(pos[random_sequence] + 21)]
+
+  # 6. Choose the next sequence and update the PWM without it
+  random_sequence <- sample(rownames(S_sim), size = 1)
+  for (b in bases) pcm[b, ] <- colSums(sites[rownames(sites) != random_sequence, ] == b)
+  pwm <- log2((pcm + 0.1) / (17 + 0.4) / 0.25)
+}
+
+print(data.frame(true = motif_position, found = pos))
